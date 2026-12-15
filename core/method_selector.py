@@ -298,6 +298,45 @@ class MethodSelector:
                 ),
             ],
 
+            "apk_sideload": [
+                # Vnrom/4PDA APK sideload (TalkBack → Browser → APK)
+                BypassMethod(
+                    tool="vnrom_bypass",
+                    function="apk_sideload_frp",
+                    params={"apks": ["FRP_Bypass.apk","Activity_Launcher.apk","Alliance_Shield_0.9.16.apk","HushSMS.apk"], "method": "talkback_browser"},
+                    priority=10,
+                    conditions={"frp_screen": True, "has_talkback": True},
+                    success_rate=0.80,
+                    requires=["talkback_access", "browser_access"],
+                    availability="automated",
+                    compatibility="unverified",
+                ),
+                # Alliance Shield Knox admin
+                BypassMethod(
+                    tool="alliance_shield",
+                    function="knox_admin_frp",
+                    params={"apk": "Alliance_Shield_0.9.16.apk", "knox_license": "auto"},
+                    priority=15,
+                    conditions={"frp_screen": True},
+                    success_rate=0.75,
+                    requires=["knox_support", "network_access"],
+                    availability="automated",
+                    compatibility="unverified",
+                ),
+                # GAM downgrade (Google Account Manager) - version-specific but we check device version
+                BypassMethod(
+                    tool="gam_bypass",
+                    function="gam_downgrade_frp",
+                    params={"gams": ["Android_5_GAM.apk","Android_6_GAM.apk","Android_8-9-10_GAM.apk"]},
+                    priority=20,
+                    conditions={"android_version": ["5","6","7","8","9","10"], "frp_screen": True},
+                    success_rate=0.70,
+                    requires=["apk_sideload_possible"],
+                    availability="automated",
+                    compatibility="unverified",
+                ),
+            ],
+
             "kirin": [
                 # Kirin 710/710F no-testpoint fastboot RAM hijack
                 BypassMethod(
@@ -538,7 +577,7 @@ class MethodSelector:
         method.availability = "unavailable"
         method.unavailable_reason = "executor does not implement this function"
 
-    _KNOWN_FAMILIES = frozenset({"mediatek", "qualcomm", "exynos", "kirin", "unisoc", "hardware"})
+    _KNOWN_FAMILIES = frozenset({"mediatek", "qualcomm", "exynos", "kirin", "unisoc", "hardware", "apk_sideload"})
 
     def _normalize_chipset(self, chipset: str, brand: str, model: str, device_info: dict = None) -> str:
         """Map raw chipset string to family; an explicit detection hint wins."""
@@ -569,6 +608,10 @@ class MethodSelector:
             return "kirin"
         if any(x in chipset for x in ["unisoc", "spreadtrum", "ums", "sc98", "t606", "t610", "t612", "t616", "t618", "t700", "t760", "t820"]):
             return "unisoc"
+
+        # APK sideload family - any FRP-locked device with TalkBack access
+        if device_info.get("frp_screen") and device_info.get("has_talkback"):
+            return "apk_sideload"
 
         # Brand-based fallback
         if brand in ["huawei", "honor"]:

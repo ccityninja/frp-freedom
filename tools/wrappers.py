@@ -705,6 +705,27 @@ class RiskECOExecutor(BaseExecutor):
         return {"status": "manual_steps_required", "steps": ["samsungGalaxyToModemMode() -> AT+SWATD enable ADB -> adb push frp.bin"], "src": "riskeco/Samsung-FRP-Bypass"}
 
 
+class VnromBypassExecutor(BaseExecutor):
+    """Vnrom/4PDA APK sideload FRP bypass - TalkBack->Browser->APK."""
+    tool_name = "vnrom_bypass"
+    def is_available(self) -> bool: return True
+    def execute(self, device, method, dry_run=False):
+        return {"status": "manual_steps_required", "steps": ["TalkBack triple-tap->Browser open vnrom.net/bypass->Download FRP_Bypass.apk->Install->Settings->Add account"], "apks": "sources/vnrom-bypass/*.apk"}
+
+class AllianceShieldExecutor(BaseExecutor):
+    """Alliance Shield X Knox admin FRP bypass."""
+    tool_name = "alliance_shield"
+    def is_available(self) -> bool: return True
+    def execute(self, device, method, dry_run=False):
+        return {"status": "manual_steps_required", "steps": ["Install Alliance_Shield_0.9.16.apk->Enroll Knox->Disable FRP services"], "src": "vnrom/bypass"}
+
+class GAMBypassExecutor(BaseExecutor):
+    """Google Account Manager downgrade FRP bypass."""
+    tool_name = "gam_bypass"
+    def is_available(self) -> bool: return True
+    def execute(self, device, method, dry_run=False):
+        return {"status": "manual_steps_required", "steps": ["Downgrade GAM apk for Android version->Bypass account check"], "src": "vnrom/bypass"}
+
 class HardwareISPExecutor(BaseExecutor):
     """Manual-only: EasyJTAG Plus / Medusa Pro II ISP boxes."""
 
@@ -824,6 +845,10 @@ EXECUTORS = {
     "samsung_download": SamsungDownloadExecutor,
     "easyjtag_plus": HardwareISPExecutor,
     "medusa_pro_2": HardwareISPExecutor,
+    "vnrom_bypass": VnromBypassExecutor,
+    "alliance_shield": AllianceShieldExecutor,
+    "gam_bypass": GAMBypassExecutor,
+    "riskeco_frp": RiskECOExecutor,
     "sigma": None,  # proprietary dongle — no open executor
 }
 
