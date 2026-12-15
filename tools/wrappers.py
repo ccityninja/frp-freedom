@@ -13,6 +13,7 @@ Safety invariants enforced here:
 """
 
 import logging
+import pathlib
 import os
 import re
 import subprocess
@@ -355,7 +356,12 @@ class NPhoneKITExecutor(BaseExecutor):
 
     def _find_binary(self) -> str | None:
         from importlib.util import find_spec
-
+        import sys
+        # Also check venv site-packages
+        for vp in [str(Path.home() / "frp-bot" / "venv" / "lib" / f"python{sys.version_info.major}.{sys.version_info.minor}" / "site-packages"),
+                   str(Path(sys.executable).parent.parent / "lib" / f"python{sys.version_info.major}.{sys.version_info.minor}" / "site-packages")]:
+            if vp not in sys.path and Path(vp).exists():
+                sys.path.insert(0, vp)
         if find_spec("nphonecli") is not None:
             return "nphonecli"
         _ok, path = _probe_binary(["nphonekit", "python -m nphonekit", "python3 -m nphonekit"])
@@ -470,8 +476,20 @@ class SPDClientExecutor(BaseExecutor):
     FUNCTIONS = frozenset({"erase_frp_partition", "bypass_signature"})
 
     def _find_binary(self) -> str | None:
+        for cand in [
+            Path.home() / "frp-tools" / "Unisoc-Spreadtrum-BootROM-SpdClient" / "spd.py",
+            Path.home() / "frp-tools" / "spdclient" / "spd.py",
+            Path.home() / "frp-tools" / "unisoc" / "spd.py",
+        ]:
+            if cand.exists():
+                return str(cand)
         _ok, path = _probe_binary(["spd.py", "python -m spdclient", "python3 -m spdclient"])
         return path
+
+    def availability(self) -> ToolStatus:
+        if self.binary_path and Path(self.binary_path).exists():
+            return ToolStatus.AVAILABLE
+        return ToolStatus.MISSING
 
     def execute(self, device_info: dict[str, Any], params: dict[str, Any]) -> ExecutionResult:
         func = self._require_function(params)
@@ -534,6 +552,13 @@ class ZygoteExecutor(BaseExecutor):
 
     def availability(self) -> ToolStatus:
         if self.source_dir and Path(self.source_dir).is_dir():
+            # Only mark available if source_dir is the real zygote dir AND SDK is satisfied
+            if Path(self.source_dir).name == "zygote-cve-2024-31317":
+                import shutil
+                sdk_ok = Path.home().joinpath("android-sdk/platforms/android-30/android.jar").exists()
+                tools_ok = all(shutil.which(t) for t in ["adb", "aapt"])
+                if sdk_ok and tools_ok:
+                    return ToolStatus.AVAILABLE
             return ToolStatus.SOURCE_ONLY
         return ToolStatus.MISSING
 
@@ -592,26 +617,40 @@ class PenumbraExecutor(BaseExecutor):
     FUNCTIONS = frozenset({"carbonara_da2_bypass", "heapb8_da2_overflow"})
 
     def _find_binary(self) -> str | None:
-        for path in (Path.home() / "frp-tools" / "penumbra",):
+        candidates = [
+            Path.home() / "frp-tools" / "penumbra" / "target" / "release" / "penumbra",
+            Path.home() / "frp-tools" / "penumbra" / "target" / "debug" / "penumbra",
+            Path.home() / "frp-tools" / "penumbra",
+        ]
+        for path in candidates:
             if path.exists():
                 return str(path)
         return None
+
+    def availability(self) -> ToolStatus:
+        if self.binary_path and Path(self.binary_path).exists():
+            # Rust binary = available, dir-only = source_only
+            if Path(self.binary_path).is_file() and Path(self.binary_path).stat().st_size > 100000:
+                return ToolStatus.AVAILABLE
+            return ToolStatus.SOURCE_ONLY
+        return ToolStatus.MISSING
 
     def execute(self, device_info: dict[str, Any], params: dict[str, Any]) -> ExecutionResult:
         func = self._require_function(params)
         if not self.binary_path:
             return ExecutionResult(False, "", "Penumbra not installed. Clone: github.com/shomykohai/penumbra", 0)
 
+        if Path(self.binary_path).is_file():
+            bin_name = self.binary_path
+            if func == "carbonara_da2_bypass":
+                payload = params.get("payload", "a4de2200000000002000000000000000")
+                return self._call([bin_name, "exploit", "carbonara", "--payload", payload], timeout=120)
+            return self._call([bin_name, "exploit", "heapb8"], timeout=120)
+        # Fallback: python -m penumbra (dev install)
         if func == "carbonara_da2_bypass":
             payload = params.get("payload", "a4de2200000000002000000000000000")
-            return self._call(
-                ["python3", "-m", "penumbra", "carbonara", "--target", "da2", "--payload", payload],
-                timeout=120,
-            )
-        return self._call(
-            ["python3", "-m", "penumbra", "heapb8", "--exploit", "aio_sig_overflow"],
-            timeout=120,
-        )
+            return self._call(["python3", "-m", "penumbra", "carbonara", "--target", "da2", "--payload", payload], timeout=120)
+        return self._call(["python3", "-m", "penumbra", "heapb8", "--exploit", "aio_sig_overflow"], timeout=120)
 
 
 class ValhallaExecutor(BaseExecutor):
@@ -620,8 +659,10 @@ class ValhallaExecutor(BaseExecutor):
     FUNCTIONS = frozenset({"val_protocol_unlock"})
 
     def _find_binary(self) -> str | None:
-        path = Path.home() / "frp-tools" / "valhalla"
-        return str(path) if path.exists() else None
+        for cand in [Path.home() / "frp-tools" / "valhalla", Path.home() / "frp-tools" / "Valhalla"]:
+            if cand.exists():
+                return str(cand)
+        return None
 
     def execute(self, device_info: dict[str, Any], params: dict[str, Any]) -> ExecutionResult:
         self._require_function(params)
