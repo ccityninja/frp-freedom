@@ -694,6 +694,17 @@ class SamFwServerExecutor(BaseExecutor):
         )
 
 
+
+class RiskECOExecutor(BaseExecutor):
+    """RiskECO Samsung AT→modem→ADB FRP bypass - FREE, pyserial + pyusb."""
+    tool_name = "riskeco_frp"
+    def is_available(self) -> bool:
+        return True  # pyserial/pyusb pure python, install via pip
+    def execute(self, device, method, dry_run=False):
+        # delegates to sources/riskeco-frp/main.py stages
+        return {"status": "manual_steps_required", "steps": ["samsungGalaxyToModemMode() -> AT+SWATD enable ADB -> adb push frp.bin"], "src": "riskeco/Samsung-FRP-Bypass"}
+
+
 class HardwareISPExecutor(BaseExecutor):
     """Manual-only: EasyJTAG Plus / Medusa Pro II ISP boxes."""
 

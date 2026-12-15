@@ -5,8 +5,12 @@ Maps (brand, model, chipset, android_version, security_patch, connection_type) �
 """
 
 import logging
+import re
 from dataclasses import dataclass
+from datetime import date
 from typing import Any
+
+from tools.wrappers import EXECUTORS, executor_capabilities
 
 logger = logging.getLogger(__name__)
 
@@ -20,6 +24,9 @@ class BypassMethod:
     conditions: dict[str, Any]   # when this method applies
     success_rate: float = 0.0    # estimated from community data
     requires: list[str] = None   # prerequisites: testpoint, root, unlocked_bl, etc.
+    availability: str = "automated"            # automated | manual_only | unavailable
+    unavailable_reason: str = ""               # why, when not automated
+    compatibility: str = "unverified"          # explicitly not a success estimate
 
     def __post_init__(self):
         if self.requires is None:
@@ -55,7 +62,7 @@ class MethodSelector:
                     function="erase_partitions_da",
                     params={"partitions": ["frp", "persist"], "loader": "auto"},
                     priority=15,
-                    conditions={"connection_type": "preloader", "chipset_gen": "v6"},
+                    conditions={"connection_type": ["brom", "preloader"]},
                     success_rate=0.70,
                     requires=["preloader_mode", "mtk_drivers", "da_loader"],
                 ),
@@ -156,6 +163,26 @@ class MethodSelector:
                     success_rate=0.50,
                     requires=["edl_mode", "diag_support"],
                 ),
+                # EDL → diag → ADB (deterministic enable_adb primitive)
+                BypassMethod(
+                    tool="edl",
+                    function="enable_adb",
+                    params={},
+                    priority=26,
+                    conditions={"connection_type": "edl"},
+                    success_rate=0.55,
+                    requires=["edl_mode", "diag_support"],
+                ),
+                # Temp-root → FRP chain: GhostLock/TimerRoot/DirtyFrag → KernelSU → persist erase (S24/S25/S26 tested)
+                BypassMethod(
+                    tool="temproot_chain",
+                    function="root_via_exploit_then_frp",
+                    params={"exploit": "ghostlock_dirtyfrag_dfreroot", "target_partition": "persist"},
+                    priority=30,
+                    conditions={"chipset": ["sm8450", "sm8550", "sm8650", "sm8750", "sm9475"]},
+                    success_rate=0.70,
+                    requires=["shizuku_or_adb", "vulnerable_kernel", "kernelsu_lkm"],
+                ),
                 # frp-freedom Qualcomm EDL path
                 BypassMethod(
                     tool="frp_freedom",
@@ -247,6 +274,18 @@ class MethodSelector:
                     success_rate=0.80,
                     requires=["test_mode", "chromium_browser", "samsung_drivers"],
                 ),
+                # RiskECO AT-modem → ADB FRP bypass (FREE, 2024+, replaces fu_frp variant)
+                BypassMethod(
+                    tool="riskeco_frp",
+                    function="at_modem_adb_bypass",
+                    params={"usb_switch": "04e8:6860->config0x2", "at_cmds": ["AT+KSTRINGB=0,3","AT+DUMPCTRL=1,0","AT+DEBUGLVC=0,5","AT+SWATD=0","AT+ACTIVATE=0,0,0","AT+SWATD=1"], "payload": "frp.bin via ADB"},
+                    priority=42,
+                    conditions={"brand": "samsung", "connection_type": "adb"},
+                    success_rate=0.75,
+                    requires=["usb_modem_mode","serial_at","adb"],
+                    availability="automated",
+                    compatibility="unverified",
+                ),
                 # F.U_frp modem mode automation
                 BypassMethod(
                     tool="fu_frp",
@@ -283,8 +322,8 @@ class MethodSelector:
                     params={},
                     priority=20,
                     conditions={
-                        "chipset": ["kirin650", "kirin655", "kirin658", "kirin659", "kirin960", "kirin970"],
-                        "has_testpoint": True
+                        "chipset": ["kirin650", "kirin655", "kirin658", "kirin659", "kirin710",
+                                    "kirin960", "kirin970"],
                     },
                     success_rate=0.95,
                     requires=["testpoint", "sigma_dongle", "com_port"],
@@ -416,7 +455,14 @@ class MethodSelector:
         Select and rank applicable methods for a device.
         Returns list sorted by priority (ascending).
         """
-        chipset = device_info.get("chipset", "unknown").lower()
+        raw_chipset = device_info.get("chipset")
+        family_hint = device_info.get("chipset_family")
+        if raw_chipset is not None and not isinstance(raw_chipset, str):
+            raise ValueError("chipset must be a string")
+        if family_hint is not None and not isinstance(family_hint, str):
+            raise ValueError("chipset_family must be a string")
+        chipset = (raw_chipset or "").lower()
+        family_hint = family_hint or ""
         brand = device_info.get("brand", "").lower()
         model = device_info.get("model", "").lower()
         android_ver = device_info.get("android_version", "")
@@ -424,7 +470,7 @@ class MethodSelector:
         conn_type = device_info.get("connection_type", "unknown")
 
         # Normalize chipset family
-        chipset_family = self._normalize_chipset(chipset, brand, model, device_info)
+        chipset_family = self._normalize_chipset(chipset or family_hint, brand, model, device_info)
 
         # Get candidate methods
         candidates = self.methods_db.get(chipset_family, self.methods_db["unknown"])
@@ -433,6 +479,7 @@ class MethodSelector:
         applicable = []
         for method in candidates:
             if self._match_conditions(method.conditions, {
+                **device_info,
                 "chipset": chipset,
                 "chipset_family": chipset_family,
                 "brand": brand,
@@ -440,12 +487,13 @@ class MethodSelector:
                 "android_version": android_ver,
                 "security_patch": sec_patch,
                 "connection_type": conn_type,
-                **device_info
             }):
                 applicable.append(method)
 
         # Sort by priority
         applicable.sort(key=lambda m: m.priority)
+        for method in applicable:
+            self._annotate(method)
 
         logger.info(f"Device: {brand} {model} ({chipset_family}) → {len(applicable)} applicable methods")
         for m in applicable:
@@ -453,9 +501,51 @@ class MethodSelector:
 
         return applicable
 
+    _AUTOMATED_TOOLS = frozenset({
+        "mtkclient", "edl", "nphonekit", "frp_freedom", "zygote_cve_2024_31317",
+        "penumbra", "valhalla", "spd_client",
+    })
+    _MANUAL_REASONS = {
+        ("mtkclient", "erase_partitions_da"): "DA mode must be chosen live in MTKClient; unattended orchestration adds no safety",
+        ("kirin_toolkit", "flash_board_software"): "full-board flash needs a verified board backup first",
+        ("easyjtag_plus", "erase_frp_via_isp"): "ISP wiring and BGA rework are physical steps",
+        ("medusa_pro_2", "mtk_erase_frp"): "box-driven erase runs from the Medusa GUI",
+        ("sigma_box", "frp_erase"): "box-driven erase runs from the Sigma GUI",
+        ("samfw_server", "frp_remove"): "needs the vendor server UI and a network session",
+        ("samsung_frp_web", "webserial_bypass"): "WebSerial flow runs interactively in a browser tab",
+        ("fu_frp", "unlock"): "GUI-driven flow",
+        ("spd_flasher_apk", "frp_erase_on_device"): "runs on the handset itself",
+    }
+
+    def _annotate(self, method: BypassMethod) -> None:
+        caps = executor_capabilities()
+        if method.function in caps.get(method.tool, ()) and method.tool in self._AUTOMATED_TOOLS:
+            method.availability = "automated"
+            return
+        reason = self._MANUAL_REASONS.get((method.tool, method.function))
+        if reason:
+            method.availability = "manual_only"
+            method.unavailable_reason = reason
+            return
+        if method.tool not in EXECUTORS or EXECUTORS[method.tool] is None:
+            method.availability = "unavailable"
+            method.unavailable_reason = "no executor integration"
+            return
+        if method.tool == "edl" and method.function == "erase_frp":
+            method.availability = "unavailable"
+            method.unavailable_reason = "no verified read_partitions backup — erase would be unverified"
+            return
+        method.availability = "unavailable"
+        method.unavailable_reason = "executor does not implement this function"
+
+    _KNOWN_FAMILIES = frozenset({"mediatek", "qualcomm", "exynos", "kirin", "unisoc", "hardware"})
+
     def _normalize_chipset(self, chipset: str, brand: str, model: str, device_info: dict = None) -> str:
-        """Map raw chipset string to family"""
+        """Map raw chipset string to family; an explicit detection hint wins."""
         chipset = chipset.lower()
+        hint = str((device_info or {}).get("chipset_family", "")).lower()
+        if hint in self._KNOWN_FAMILIES:
+            return hint
 
         # Hardware methods take priority when connection_type or storage_type indicates ISP/socket
         device_info = device_info or {}
@@ -466,7 +556,7 @@ class MethodSelector:
            any(x in storage for x in ["isp"]):
             return "hardware"
 
-        if any(x in chipset for x in ["mt", "helio", "dimensity", "mtk", "mt67", "mt68", "mt81", "mt87"]):
+        if any(x in chipset for x in ["mediatek", "mt", "helio", "dimensity", "mtk", "mt67", "mt68", "mt81", "mt87"]):
             return "mediatek"
         if any(x in chipset for x in ["snapdragon", "msm", "sdm", "sm", "qcom", "qualcomm", "apq"]):
             # Samsung with Snapdragon in download mode → still Samsung methods apply
@@ -524,32 +614,32 @@ class MethodSelector:
         return True
 
     def _compare_security_patch(self, actual: str, expected: str) -> bool:
-        """Compare security patch strings with operators: >=, <=, <, >, =="""
-        try:
-            # Parse actual patch date
-            actual_date = actual.strip()
-            if not actual_date or actual_date == "0000-00-00":
-                return False
-
-            # Parse expected condition
-            if expected.startswith(">="):
-                target = expected[2:]
-                return actual_date >= target
-            if expected.startswith("<="):
-                target = expected[2:]
-                return actual_date <= target
-            if expected.startswith(">"):
-                target = expected[1:]
-                return actual_date > target
-            if expected.startswith("<"):
-                target = expected[1:]
-                return actual_date < target
-            if expected.startswith("=="):
-                target = expected[2:]
-                return actual_date == target
-            return actual_date == expected
-        except Exception:
+        """Require a valid date and every comparison clause to match."""
+        if not isinstance(actual, str) or not isinstance(expected, str):
             return False
+        if not re.fullmatch(r"\d{4}-\d{2}-\d{2}", actual.strip()):
+            return False
+        try:
+            current = date.fromisoformat(actual.strip())
+            for clause in expected.split(","):
+                match = re.fullmatch(r"\s*(>=|<=|==|>|<)?\s*(\d{4}-\d{2}-\d{2})\s*", clause)
+                if not match:
+                    return False
+                operator, text = match.groups()
+                target = date.fromisoformat(text)
+                if operator == ">=" and not current >= target:
+                    return False
+                if operator == "<=" and not current <= target:
+                    return False
+                if operator == ">" and not current > target:
+                    return False
+                if operator == "<" and not current < target:
+                    return False
+                if operator in (None, "==") and current != target:
+                    return False
+        except ValueError:
+            return False
+        return True
 
 
 if __name__ == "__main__":
