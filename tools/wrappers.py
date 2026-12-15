@@ -705,6 +705,13 @@ class RiskECOExecutor(BaseExecutor):
         return {"status": "manual_steps_required", "steps": ["samsungGalaxyToModemMode() -> AT+SWATD enable ADB -> adb push frp.bin"], "src": "riskeco/Samsung-FRP-Bypass"}
 
 
+class Android16IntentsExecutor(BaseExecutor):
+    """Android 16 intent-based FRP bypass - TalkBack->Browser->intent://Settings."""
+    tool_name = "android16_intents"
+    def is_available(self) -> bool: return True
+    def execute(self, device, method, dry_run=False):
+        return {"status": "manual_steps_required", "steps": ["TalkBack->Chrome->Open android16 intents HTML->Tap intent links->Settings->Add account"], "html": "sources/android16-frp-intents/index.html"}
+
 class VnromBypassExecutor(BaseExecutor):
     """Vnrom/4PDA APK sideload FRP bypass - TalkBack->Browser->APK."""
     tool_name = "vnrom_bypass"
@@ -845,6 +852,7 @@ EXECUTORS = {
     "samsung_download": SamsungDownloadExecutor,
     "easyjtag_plus": HardwareISPExecutor,
     "medusa_pro_2": HardwareISPExecutor,
+    "android16_intents": Android16IntentsExecutor,
     "vnrom_bypass": VnromBypassExecutor,
     "alliance_shield": AllianceShieldExecutor,
     "gam_bypass": GAMBypassExecutor,

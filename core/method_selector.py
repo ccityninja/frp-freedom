@@ -323,6 +323,18 @@ class MethodSelector:
                     availability="automated",
                     compatibility="unverified",
                 ),
+                # Android 16 browser intents (DNisback HTML, TalkBack->Browser->intent exploit)
+                BypassMethod(
+                    tool="android16_intents",
+                    function="intent_settings_bypass",
+                    params={"html": "sources/android16-frp-intents/index.html", "intents": ["SECURITY_SETTINGS","DEVELOPMENT_SETTINGS","ADD_ACCOUNT_SETTINGS","SYSTEM_UPDATE"]},
+                    priority=18,
+                    conditions={"android_version": ["15","16"], "frp_screen": True, "has_talkback": True},
+                    success_rate=0.65,
+                    requires=["talkback_access", "browser_access"],
+                    availability="automated",
+                    compatibility="unverified",
+                ),
                 # GAM downgrade (Google Account Manager) - version-specific but we check device version
                 BypassMethod(
                     tool="gam_bypass",
@@ -597,6 +609,10 @@ class MethodSelector:
 
         if any(x in chipset for x in ["mediatek", "mt", "helio", "dimensity", "mtk", "mt67", "mt68", "mt81", "mt87"]):
             return "mediatek"
+        # APK sideload - any FRP-locked device with TalkBack (before chipset-specific families)
+        if device_info.get("frp_screen") and device_info.get("has_talkback"):
+            return "apk_sideload"
+
         if any(x in chipset for x in ["snapdragon", "msm", "sdm", "sm", "qcom", "qualcomm", "apq"]):
             # Samsung with Snapdragon in download mode → still Samsung methods apply
             if brand == "samsung":
@@ -608,10 +624,6 @@ class MethodSelector:
             return "kirin"
         if any(x in chipset for x in ["unisoc", "spreadtrum", "ums", "sc98", "t606", "t610", "t612", "t616", "t618", "t700", "t760", "t820"]):
             return "unisoc"
-
-        # APK sideload family - any FRP-locked device with TalkBack access
-        if device_info.get("frp_screen") and device_info.get("has_talkback"):
-            return "apk_sideload"
 
         # Brand-based fallback
         if brand in ["huawei", "honor"]:
