@@ -97,6 +97,26 @@ frp-freedom loaders --bit 5            # Filter by Samsung BIT level
 
 Loaders are indexed by sha256, chipset, brand, BIT level, and loader type (firehose/DA). The index is saved as JSON for fast lookups.
 
+
+## Wiring to firehose-collection (private companion repo)
+
+`frp-freedom` uses your private loader vault as its database. On this machine:
+
+- **Shared index**: `~/firehose_collection/loader_index.json` (4710 loaders, 38 Samsung models, 4 hard gaps)
+- **Hardened matcher**: `~/firehose_collection/query_loader.py` — exact-variant, BIT provenance, verdict tiers
+
+```bash
+frp-freedom loaders --scan                    # rebuild index from ~/firehose_collection/sources
+frp-freedom loaders --chipset sm8550          # chipset filter
+frp-freedom loaders --model SM-S918U --bit 4  # model-precise with BIT verdict
+frp-freedom loaders --model SM-S918U --json   # JSON for automation
+
+# Direct hardening tool (same engine):
+~/firehose_collection/query_loader.py SM-S918U --bit 4 --json
+```
+
+FRP Freedom never ships ELFs — it only reads them. ELFs stay in the private `firehose-collection` repo.
+
 ## Web Dashboard
 
 ```bash
